@@ -1,0 +1,1083 @@
+// ─────────────────────────────────────────────────────────
+// SOC Platform — Prisma Schema
+// Database: MySQL 8 | UUID Primary Keys | Soft Deletes
+// ─────────────────────────────────────────────────────────
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "mysql"
+  url      = env("DATABASE_URL")
+}
+
+// ═══════════════════════════════════════════════════════════
+// AUTHENTICATION & USER MANAGEMENT
+// ═══════════════════════════════════════════════════════════
+
+model User {
+  id                String    @id @default(uuid()) @db.VarChar(36)
+  email             String    @unique @db.VarChar(255)
+  password          String?   @db.VarChar(255)
+  firstName         String    @map("first_name") @db.VarChar(100)
+  lastName          String    @map("last_name") @db.VarChar(100)
+  avatar            String?   @db.VarChar(500)
+  phone             String?   @db.VarChar(20)
+  isActive          Boolean   @default(true) @map("is_active")
+  isEmailVerified   Boolean   @default(false) @map("is_email_verified")
+  emailVerifyToken  String?   @map("email_verify_token") @db.VarChar(255)
+  resetPasswordToken String?  @map("reset_password_token") @db.VarChar(255)
+  resetPasswordExpires DateTime? @map("reset_password_expires")
+  mfaEnabled        Boolean   @default(false) @map("mfa_enabled")
+  mfaSecret         String?   @map("mfa_secret") @db.VarChar(255)
+  lastLoginAt       DateTime? @map("last_login_at")
+  lastLoginIp       String?   @map("last_login_ip") @db.VarChar(45)
+  provider          String    @default("local") @db.VarChar(20) // local, google, microsoft
+  providerId        String?   @map("provider_id") @db.VarChar(255)
+  departmentId      String?   @map("department_id") @db.VarChar(36)
+  preferences       Json?     @default("{}")
+  createdAt         DateTime  @default(now()) @map("created_at")
+  updatedAt         DateTime  @updatedAt @map("updated_at")
+  deletedAt         DateTime? @map("deleted_at")
+
+  // Relations
+  department        Department?    @relation(fields: [departmentId], references: [id])
+  userRoles         UserRole[]
+  userTeams         UserTeam[]
+  sessions          Session[]
+  auditLogs         AuditLog[]
+  assignedAlerts    Alert[]        @relation("AlertAssignee")
+  createdAlerts     Alert[]        @relation("AlertCreator")
+  assignedIncidents Incident[]     @relation("IncidentAssignee")
+  createdIncidents  Incident[]     @relation("IncidentCreator")
+  assignedCases     Case[]         @relation("CaseAssignee")
+  createdCases      Case[]         @relation("CaseCreator")
+  notifications     Notification[]
+  comments          Comment[]
+  analystNotes      AnalystNote[]
+  savedQueries      SavedQuery[]
+  dashboardWidgets  DashboardWidget[]
+
+  @@map("users")
+}
+
+model Role {
+  id          String   @id @default(uuid()) @db.VarChar(36)
+  name        String   @unique @db.VarChar(50)
+  displayName String   @map("display_name") @db.VarChar(100)
+  description String?  @db.VarChar(500)
+  isSystem    Boolean  @default(false) @map("is_system")
+  level       Int      @default(0) // hierarchy level for escalation
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  // Relations
+  userRoles       UserRole[]
+  rolePermissions RolePermission[]
+
+  @@map("roles")
+}
+
+model Permission {
+  id          String   @id @default(uuid()) @db.VarChar(36)
+  name        String   @unique @db.VarChar(100) // e.g., "alerts:read", "incidents:write"
+  displayName String   @map("display_name") @db.VarChar(150)
+  description String?  @db.VarChar(500)
+  module      String   @db.VarChar(50) // alerts, incidents, cases, assets, etc.
+  action      String   @db.VarChar(20) // create, read, update, delete, manage
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  // Relations
+  rolePermissions RolePermission[]
+
+  @@unique([module, action])
+  @@map("permissions")
+}
+
+model UserRole {
+  id     String @id @default(uuid()) @db.VarChar(36)
+  userId String @map("user_id") @db.VarChar(36)
+  roleId String @map("role_id") @db.VarChar(36)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  role Role @relation(fields: [roleId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, roleId])
+  @@map("user_roles")
+}
+
+model RolePermission {
+  id           String @id @default(uuid()) @db.VarChar(36)
+  roleId       String @map("role_id") @db.VarChar(36)
+  permissionId String @map("permission_id") @db.VarChar(36)
+
+  role       Role       @relation(fields: [roleId], references: [id], onDelete: Cascade)
+  permission Permission @relation(fields: [permissionId], references: [id], onDelete: Cascade)
+
+  @@unique([roleId, permissionId])
+  @@map("role_permissions")
+}
+
+model Session {
+  id           String   @id @default(uuid()) @db.VarChar(36)
+  userId       String   @map("user_id") @db.VarChar(36)
+  refreshToken String   @map("refresh_token") @db.VarChar(500)
+  userAgent    String?  @map("user_agent") @db.VarChar(500)
+  ipAddress    String?  @map("ip_address") @db.VarChar(45)
+  expiresAt    DateTime @map("expires_at")
+  createdAt    DateTime @default(now()) @map("created_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([refreshToken])
+  @@map("sessions")
+}
+
+model Department {
+  id          String   @id @default(uuid()) @db.VarChar(36)
+  name        String   @unique @db.VarChar(100)
+  description String?  @db.VarChar(500)
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+  deletedAt   DateTime? @map("deleted_at")
+
+  users User[]
+  teams Team[]
+
+  @@map("departments")
+}
+
+model Team {
+  id           String   @id @default(uuid()) @db.VarChar(36)
+  name         String   @db.VarChar(100)
+  description  String?  @db.VarChar(500)
+  departmentId String?  @map("department_id") @db.VarChar(36)
+  createdAt    DateTime @default(now()) @map("created_at")
+  updatedAt    DateTime @updatedAt @map("updated_at")
+  deletedAt    DateTime? @map("deleted_at")
+
+  department Department? @relation(fields: [departmentId], references: [id])
+  userTeams  UserTeam[]
+
+  @@map("teams")
+}
+
+model UserTeam {
+  id     String @id @default(uuid()) @db.VarChar(36)
+  userId String @map("user_id") @db.VarChar(36)
+  teamId String @map("team_id") @db.VarChar(36)
+  role   String @default("member") @db.VarChar(20) // lead, member
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  team Team @relation(fields: [teamId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, teamId])
+  @@map("user_teams")
+}
+
+// ═══════════════════════════════════════════════════════════
+// ASSET MANAGEMENT
+// ═══════════════════════════════════════════════════════════
+
+model Asset {
+  id            String   @id @default(uuid()) @db.VarChar(36)
+  name          String   @db.VarChar(200)
+  type          String   @db.VarChar(50) // server, endpoint, firewall, router, cloud, application, database, container
+  category      String?  @db.VarChar(50)
+  hostname      String?  @db.VarChar(255)
+  ipAddress     String?  @map("ip_address") @db.VarChar(45)
+  macAddress    String?  @map("mac_address") @db.VarChar(17)
+  os            String?  @db.VarChar(100)
+  osVersion     String?  @map("os_version") @db.VarChar(50)
+  vendor        String?  @db.VarChar(100)
+  model         String?  @db.VarChar(100)
+  serialNumber  String?  @map("serial_number") @db.VarChar(100)
+  location      String?  @db.VarChar(200)
+  status        String   @default("active") @db.VarChar(20) // active, inactive, decommissioned, maintenance
+  criticality   String   @default("medium") @db.VarChar(20) // critical, high, medium, low
+  owner         String?  @db.VarChar(100)
+  department    String?  @db.VarChar(100)
+  tags          Json?    @default("[]")
+  metadata      Json?    @default("{}")
+  lastScanAt    DateTime? @map("last_scan_at")
+  createdAt     DateTime @default(now()) @map("created_at")
+  updatedAt     DateTime @updatedAt @map("updated_at")
+  deletedAt     DateTime? @map("deleted_at")
+
+  // Relations
+  vulnerabilities AssetVulnerability[]
+  incidentAssets  IncidentAsset[]
+  alertAssets     AlertAsset[]
+
+  @@index([type])
+  @@index([status])
+  @@index([ipAddress])
+  @@map("assets")
+}
+
+// ═══════════════════════════════════════════════════════════
+// ALERT MANAGEMENT
+// ═══════════════════════════════════════════════════════════
+
+model Alert {
+  id            String    @id @default(uuid()) @db.VarChar(36)
+  title         String    @db.VarChar(500)
+  description   String?   @db.Text
+  severity      String    @db.VarChar(20) // critical, high, medium, low, info
+  status        String    @default("open") @db.VarChar(20) // open, investigating, resolved, closed, suppressed
+  source        String?   @db.VarChar(100)
+  sourceRef     String?   @map("source_ref") @db.VarChar(255)
+  category      String?   @db.VarChar(50)
+  assigneeId    String?   @map("assignee_id") @db.VarChar(36)
+  creatorId     String?   @map("creator_id") @db.VarChar(36)
+  incidentId    String?   @map("incident_id") @db.VarChar(36)
+  mergedIntoId  String?   @map("merged_into_id") @db.VarChar(36)
+  suppressedUntil DateTime? @map("suppressed_until")
+  escalationLevel Int     @default(0) @map("escalation_level")
+  tags          Json?     @default("[]")
+  rawData       Json?     @map("raw_data")
+  firstSeenAt   DateTime  @default(now()) @map("first_seen_at")
+  lastSeenAt    DateTime  @default(now()) @map("last_seen_at")
+  resolvedAt    DateTime? @map("resolved_at")
+  createdAt     DateTime  @default(now()) @map("created_at")
+  updatedAt     DateTime  @updatedAt @map("updated_at")
+  deletedAt     DateTime? @map("deleted_at")
+
+  // Relations
+  assignee       User?          @relation("AlertAssignee", fields: [assigneeId], references: [id])
+  creator        User?          @relation("AlertCreator", fields: [creatorId], references: [id])
+  incident       Incident?      @relation(fields: [incidentId], references: [id])
+  mergedInto     Alert?         @relation("AlertMerge", fields: [mergedIntoId], references: [id])
+  mergedAlerts   Alert[]        @relation("AlertMerge")
+  alertAssets    AlertAsset[]
+  alertTimeline  AlertTimeline[]
+  analystNotes   AnalystNote[]  @relation("AlertNotes")
+  alertTechniques AlertTechnique[]
+
+  @@index([severity])
+  @@index([status])
+  @@index([assigneeId])
+  @@index([createdAt])
+  @@map("alerts")
+}
+
+model AlertAsset {
+  id      String @id @default(uuid()) @db.VarChar(36)
+  alertId String @map("alert_id") @db.VarChar(36)
+  assetId String @map("asset_id") @db.VarChar(36)
+
+  alert Alert @relation(fields: [alertId], references: [id], onDelete: Cascade)
+  asset Asset @relation(fields: [assetId], references: [id], onDelete: Cascade)
+
+  @@unique([alertId, assetId])
+  @@map("alert_assets")
+}
+
+model AlertTimeline {
+  id        String   @id @default(uuid()) @db.VarChar(36)
+  alertId   String   @map("alert_id") @db.VarChar(36)
+  action    String   @db.VarChar(50) // created, assigned, escalated, status_change, note_added
+  details   String?  @db.Text
+  userId    String?  @map("user_id") @db.VarChar(36)
+  createdAt DateTime @default(now()) @map("created_at")
+
+  alert Alert @relation(fields: [alertId], references: [id], onDelete: Cascade)
+
+  @@index([alertId, createdAt])
+  @@map("alert_timeline")
+}
+
+// ═══════════════════════════════════════════════════════════
+// INCIDENT MANAGEMENT
+// ═══════════════════════════════════════════════════════════
+
+model Incident {
+  id            String    @id @default(uuid()) @db.VarChar(36)
+  title         String    @db.VarChar(500)
+  description   String?   @db.Text
+  severity      String    @db.VarChar(20) // critical, high, medium, low
+  status        String    @default("open") @db.VarChar(20) // open, investigating, contained, resolved, closed
+  priority      String    @default("medium") @db.VarChar(20)
+  category      String?   @db.VarChar(50) // malware, phishing, data_breach, dos, unauthorized_access, etc.
+  assigneeId    String?   @map("assignee_id") @db.VarChar(36)
+  creatorId     String?   @map("creator_id") @db.VarChar(36)
+  rootCause     String?   @map("root_cause") @db.Text
+  resolution    String?   @db.Text
+  impact        String?   @db.Text
+  tags          Json?     @default("[]")
+  detectedAt    DateTime  @default(now()) @map("detected_at")
+  containedAt   DateTime? @map("contained_at")
+  resolvedAt    DateTime? @map("resolved_at")
+  closedAt      DateTime? @map("closed_at")
+  createdAt     DateTime  @default(now()) @map("created_at")
+  updatedAt     DateTime  @updatedAt @map("updated_at")
+  deletedAt     DateTime? @map("deleted_at")
+
+  // Relations
+  assignee          User?               @relation("IncidentAssignee", fields: [assigneeId], references: [id])
+  creator           User?               @relation("IncidentCreator", fields: [creatorId], references: [id])
+  alerts            Alert[]
+  incidentAssets    IncidentAsset[]
+  incidentTimeline  IncidentTimeline[]
+  evidence          Evidence[]
+  attachments       Attachment[]        @relation("IncidentAttachments")
+  analystNotes      AnalystNote[]       @relation("IncidentNotes")
+  incidentTechniques IncidentTechnique[]
+
+  @@index([severity])
+  @@index([status])
+  @@index([assigneeId])
+  @@index([createdAt])
+  @@map("incidents")
+}
+
+model IncidentAsset {
+  id         String @id @default(uuid()) @db.VarChar(36)
+  incidentId String @map("incident_id") @db.VarChar(36)
+  assetId    String @map("asset_id") @db.VarChar(36)
+  role       String @default("affected") @db.VarChar(20) // affected, source, target
+
+  incident Incident @relation(fields: [incidentId], references: [id], onDelete: Cascade)
+  asset    Asset    @relation(fields: [assetId], references: [id], onDelete: Cascade)
+
+  @@unique([incidentId, assetId])
+  @@map("incident_assets")
+}
+
+model IncidentTimeline {
+  id         String   @id @default(uuid()) @db.VarChar(36)
+  incidentId String   @map("incident_id") @db.VarChar(36)
+  action     String   @db.VarChar(50)
+  details    String?  @db.Text
+  userId     String?  @map("user_id") @db.VarChar(36)
+  createdAt  DateTime @default(now()) @map("created_at")
+
+  incident Incident @relation(fields: [incidentId], references: [id], onDelete: Cascade)
+
+  @@index([incidentId, createdAt])
+  @@map("incident_timeline")
+}
+
+model Evidence {
+  id          String   @id @default(uuid()) @db.VarChar(36)
+  incidentId  String?  @map("incident_id") @db.VarChar(36)
+  caseId      String?  @map("case_id") @db.VarChar(36)
+  type        String   @db.VarChar(50) // file, log, screenshot, network_capture, memory_dump
+  title       String   @db.VarChar(200)
+  description String?  @db.Text
+  filePath    String?  @map("file_path") @db.VarChar(500)
+  hash        String?  @db.VarChar(128)
+  metadata    Json?    @default("{}")
+  collectedBy String?  @map("collected_by") @db.VarChar(36)
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  incident Incident? @relation(fields: [incidentId], references: [id])
+  case     Case?     @relation(fields: [caseId], references: [id])
+
+  @@map("evidence")
+}
+
+model Attachment {
+  id          String   @id @default(uuid()) @db.VarChar(36)
+  incidentId  String?  @map("incident_id") @db.VarChar(36)
+  caseId      String?  @map("case_id") @db.VarChar(36)
+  fileName    String   @map("file_name") @db.VarChar(255)
+  filePath    String   @map("file_path") @db.VarChar(500)
+  fileSize    Int      @map("file_size")
+  mimeType    String   @map("mime_type") @db.VarChar(100)
+  uploadedBy  String   @map("uploaded_by") @db.VarChar(36)
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  incident Incident? @relation("IncidentAttachments", fields: [incidentId], references: [id])
+  case     Case?     @relation("CaseAttachments", fields: [caseId], references: [id])
+
+  @@map("attachments")
+}
+
+// ═══════════════════════════════════════════════════════════
+// CASE MANAGEMENT
+// ═══════════════════════════════════════════════════════════
+
+model Case {
+  id          String    @id @default(uuid()) @db.VarChar(36)
+  title       String    @db.VarChar(500)
+  description String?   @db.Text
+  status      String    @default("open") @db.VarChar(20) // open, in_progress, pending, closed
+  priority    String    @default("medium") @db.VarChar(20)
+  assigneeId  String?   @map("assignee_id") @db.VarChar(36)
+  creatorId   String?   @map("creator_id") @db.VarChar(36)
+  tags        Json?     @default("[]")
+  dueDate     DateTime? @map("due_date")
+  closedAt    DateTime? @map("closed_at")
+  createdAt   DateTime  @default(now()) @map("created_at")
+  updatedAt   DateTime  @updatedAt @map("updated_at")
+  deletedAt   DateTime? @map("deleted_at")
+
+  // Relations
+  assignee      User?          @relation("CaseAssignee", fields: [assigneeId], references: [id])
+  creator       User?          @relation("CaseCreator", fields: [creatorId], references: [id])
+  tasks         CaseTask[]
+  caseTimeline  CaseTimeline[]
+  evidence      Evidence[]
+  attachments   Attachment[]   @relation("CaseAttachments")
+  comments      Comment[]
+
+  @@index([status])
+  @@index([assigneeId])
+  @@map("cases")
+}
+
+model CaseTask {
+  id          String    @id @default(uuid()) @db.VarChar(36)
+  caseId      String    @map("case_id") @db.VarChar(36)
+  title       String    @db.VarChar(300)
+  description String?   @db.Text
+  status      String    @default("todo") @db.VarChar(20) // todo, in_progress, done
+  assigneeId  String?   @map("assignee_id") @db.VarChar(36)
+  priority    String    @default("medium") @db.VarChar(20)
+  dueDate     DateTime? @map("due_date")
+  completedAt DateTime? @map("completed_at")
+  createdAt   DateTime  @default(now()) @map("created_at")
+  updatedAt   DateTime  @updatedAt @map("updated_at")
+
+  case Case @relation(fields: [caseId], references: [id], onDelete: Cascade)
+
+  @@index([caseId])
+  @@map("case_tasks")
+}
+
+model CaseTimeline {
+  id       String   @id @default(uuid()) @db.VarChar(36)
+  caseId   String   @map("case_id") @db.VarChar(36)
+  action   String   @db.VarChar(50)
+  details  String?  @db.Text
+  userId   String?  @map("user_id") @db.VarChar(36)
+  createdAt DateTime @default(now()) @map("created_at")
+
+  case Case @relation(fields: [caseId], references: [id], onDelete: Cascade)
+
+  @@index([caseId, createdAt])
+  @@map("case_timeline")
+}
+
+model Comment {
+  id        String   @id @default(uuid()) @db.VarChar(36)
+  caseId    String?  @map("case_id") @db.VarChar(36)
+  userId    String   @map("user_id") @db.VarChar(36)
+  content   String   @db.Text
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+  deletedAt DateTime? @map("deleted_at")
+
+  case Case? @relation(fields: [caseId], references: [id])
+  user User  @relation(fields: [userId], references: [id])
+
+  @@index([caseId])
+  @@map("comments")
+}
+
+model AnalystNote {
+  id         String   @id @default(uuid()) @db.VarChar(36)
+  alertId    String?  @map("alert_id") @db.VarChar(36)
+  incidentId String?  @map("incident_id") @db.VarChar(36)
+  userId     String   @map("user_id") @db.VarChar(36)
+  content    String   @db.Text
+  createdAt  DateTime @default(now()) @map("created_at")
+  updatedAt  DateTime @updatedAt @map("updated_at")
+
+  alert    Alert?    @relation("AlertNotes", fields: [alertId], references: [id])
+  incident Incident? @relation("IncidentNotes", fields: [incidentId], references: [id])
+  user     User      @relation(fields: [userId], references: [id])
+
+  @@map("analyst_notes")
+}
+
+// ═══════════════════════════════════════════════════════════
+// SECURITY LOGS (SIEM)
+// ═══════════════════════════════════════════════════════════
+
+model SecurityLog {
+  id          String   @id @default(uuid()) @db.VarChar(36)
+  timestamp   DateTime @default(now())
+  source      String   @db.VarChar(100)
+  sourceIp    String?  @map("source_ip") @db.VarChar(45)
+  destIp      String?  @map("dest_ip") @db.VarChar(45)
+  eventType   String   @map("event_type") @db.VarChar(50)
+  severity    String   @default("info") @db.VarChar(20)
+  category    String?  @db.VarChar(50)
+  message     String   @db.Text
+  rawLog      String?  @map("raw_log") @db.LongText
+  hostname    String?  @db.VarChar(255)
+  username    String?  @db.VarChar(100)
+  process     String?  @db.VarChar(200)
+  port        Int?
+  protocol    String?  @db.VarChar(20)
+  action      String?  @db.VarChar(50) // allowed, blocked, dropped, etc.
+  outcome     String?  @db.VarChar(20) // success, failure
+  tags        Json?    @default("[]")
+  metadata    Json?    @default("{}")
+  parsedAt    DateTime? @map("parsed_at")
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  @@index([timestamp])
+  @@index([source])
+  @@index([severity])
+  @@index([eventType])
+  @@index([sourceIp])
+  @@index([destIp])
+  @@map("security_logs")
+}
+
+model SavedQuery {
+  id          String   @id @default(uuid()) @db.VarChar(36)
+  userId      String   @map("user_id") @db.VarChar(36)
+  name        String   @db.VarChar(200)
+  description String?  @db.VarChar(500)
+  query       String   @db.Text
+  filters     Json?    @default("{}")
+  isPublic    Boolean  @default(false) @map("is_public")
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  user User @relation(fields: [userId], references: [id])
+
+  @@map("saved_queries")
+}
+
+model LogAlertRule {
+  id          String   @id @default(uuid()) @db.VarChar(36)
+  name        String   @db.VarChar(200)
+  description String?  @db.VarChar(500)
+  condition   Json     // rule condition definition
+  severity    String   @db.VarChar(20)
+  isActive    Boolean  @default(true) @map("is_active")
+  throttleMinutes Int  @default(5) @map("throttle_minutes")
+  lastTriggeredAt DateTime? @map("last_triggered_at")
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  @@map("log_alert_rules")
+}
+
+// ═══════════════════════════════════════════════════════════
+// SOAR (Playbooks & Workflows)
+// ═══════════════════════════════════════════════════════════
+
+model Playbook {
+  id          String   @id @default(uuid()) @db.VarChar(36)
+  name        String   @db.VarChar(200)
+  description String?  @db.Text
+  category    String?  @db.VarChar(50)
+  triggerType String   @map("trigger_type") @db.VarChar(50) // manual, alert, incident, schedule
+  isActive    Boolean  @default(true) @map("is_active")
+  version     Int      @default(1)
+  definition  Json     // workflow definition (steps, conditions, actions)
+  createdBy   String   @map("created_by") @db.VarChar(36)
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+  deletedAt   DateTime? @map("deleted_at")
+
+  steps      PlaybookStep[]
+  executions WorkflowExecution[]
+
+  @@map("playbooks")
+}
+
+model PlaybookStep {
+  id          String   @id @default(uuid()) @db.VarChar(36)
+  playbookId  String   @map("playbook_id") @db.VarChar(36)
+  order       Int
+  name        String   @db.VarChar(200)
+  type        String   @db.VarChar(50) // action, condition, approval, notification, delay
+  config      Json     // step configuration
+  onSuccess   String?  @map("on_success") @db.VarChar(36) // next step ID
+  onFailure   String?  @map("on_failure") @db.VarChar(36) // fallback step ID
+  timeout     Int      @default(300) // seconds
+  retryCount  Int      @default(0) @map("retry_count")
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  playbook Playbook @relation(fields: [playbookId], references: [id], onDelete: Cascade)
+
+  @@index([playbookId, order])
+  @@map("playbook_steps")
+}
+
+model AutomationRule {
+  id          String   @id @default(uuid()) @db.VarChar(36)
+  name        String   @db.VarChar(200)
+  description String?  @db.VarChar(500)
+  triggerType String   @map("trigger_type") @db.VarChar(50)
+  conditions  Json     // trigger conditions
+  actions     Json     // actions to perform
+  isActive    Boolean  @default(true) @map("is_active")
+  priority    Int      @default(0)
+  lastRunAt   DateTime? @map("last_run_at")
+  runCount    Int      @default(0) @map("run_count")
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  @@map("automation_rules")
+}
+
+model WorkflowExecution {
+  id          String    @id @default(uuid()) @db.VarChar(36)
+  playbookId  String    @map("playbook_id") @db.VarChar(36)
+  status      String    @default("pending") @db.VarChar(20) // pending, running, completed, failed, cancelled
+  triggeredBy String    @map("triggered_by") @db.VarChar(36)
+  triggerData Json?     @map("trigger_data")
+  currentStep Int       @default(0) @map("current_step")
+  results     Json?     @default("{}")
+  error       String?   @db.Text
+  startedAt   DateTime? @map("started_at")
+  completedAt DateTime? @map("completed_at")
+  createdAt   DateTime  @default(now()) @map("created_at")
+
+  playbook Playbook @relation(fields: [playbookId], references: [id])
+
+  @@index([playbookId])
+  @@index([status])
+  @@map("workflow_executions")
+}
+
+// ═══════════════════════════════════════════════════════════
+// THREAT INTELLIGENCE
+// ═══════════════════════════════════════════════════════════
+
+model ThreatIntelIOC {
+  id          String    @id @default(uuid()) @db.VarChar(36)
+  type        String    @db.VarChar(30) // ip, domain, url, hash_md5, hash_sha1, hash_sha256, email
+  value       String    @db.VarChar(500)
+  source      String?   @db.VarChar(100)
+  confidence  Int       @default(50) // 0-100
+  severity    String    @default("medium") @db.VarChar(20)
+  description String?   @db.Text
+  tags        Json?     @default("[]")
+  firstSeenAt DateTime  @default(now()) @map("first_seen_at")
+  lastSeenAt  DateTime  @default(now()) @map("last_seen_at")
+  expiresAt   DateTime? @map("expires_at")
+  isActive    Boolean   @default(true) @map("is_active")
+  metadata    Json?     @default("{}")
+  createdAt   DateTime  @default(now()) @map("created_at")
+  updatedAt   DateTime  @updatedAt @map("updated_at")
+
+  matches IOCMatch[]
+
+  @@index([type, value])
+  @@index([type])
+  @@map("threat_intel_iocs")
+}
+
+model IOCMatch {
+  id        String   @id @default(uuid()) @db.VarChar(36)
+  iocId     String   @map("ioc_id") @db.VarChar(36)
+  source    String   @db.VarChar(100) // log, alert, asset, hunt
+  sourceId  String   @map("source_id") @db.VarChar(36)
+  matchedAt DateTime @default(now()) @map("matched_at")
+
+  ioc ThreatIntelIOC @relation(fields: [iocId], references: [id], onDelete: Cascade)
+
+  @@index([iocId])
+  @@map("ioc_matches")
+}
+
+model ThreatActor {
+  id          String   @id @default(uuid()) @db.VarChar(36)
+  name        String   @db.VarChar(200)
+  aliases     Json?    @default("[]")
+  description String?  @db.Text
+  motivation  String?  @db.VarChar(100) // espionage, financial, hacktivism, destruction
+  country     String?  @db.VarChar(100)
+  firstSeen   DateTime? @map("first_seen")
+  lastSeen    DateTime? @map("last_seen")
+  ttpIds      Json?    @default("[]") @map("ttp_ids") // MITRE ATT&CK IDs
+  tags        Json?    @default("[]")
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  campaigns Campaign[]
+
+  @@map("threat_actors")
+}
+
+model Campaign {
+  id            String    @id @default(uuid()) @db.VarChar(36)
+  name          String    @db.VarChar(200)
+  description   String?   @db.Text
+  threatActorId String?   @map("threat_actor_id") @db.VarChar(36)
+  status        String    @default("active") @db.VarChar(20)
+  startDate     DateTime? @map("start_date")
+  endDate       DateTime? @map("end_date")
+  targets       Json?     @default("[]")
+  iocIds        Json?     @default("[]") @map("ioc_ids")
+  createdAt     DateTime  @default(now()) @map("created_at")
+  updatedAt     DateTime  @updatedAt @map("updated_at")
+
+  threatActor ThreatActor? @relation(fields: [threatActorId], references: [id])
+
+  @@map("campaigns")
+}
+
+model MalwareSample {
+  id          String   @id @default(uuid()) @db.VarChar(36)
+  name        String   @db.VarChar(200)
+  type        String   @db.VarChar(50) // trojan, ransomware, worm, rootkit, spyware, adware
+  family      String?  @db.VarChar(100)
+  hashMd5     String?  @map("hash_md5") @db.VarChar(32)
+  hashSha1    String?  @map("hash_sha1") @db.VarChar(40)
+  hashSha256  String?  @map("hash_sha256") @db.VarChar(64)
+  fileSize    Int?     @map("file_size")
+  fileName    String?  @map("file_name") @db.VarChar(255)
+  description String?  @db.Text
+  severity    String   @default("high") @db.VarChar(20)
+  tags        Json?    @default("[]")
+  metadata    Json?    @default("{}")
+  firstSeenAt DateTime @default(now()) @map("first_seen_at")
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  @@index([hashSha256])
+  @@map("malware_samples")
+}
+
+// ─── MITRE ATT&CK ────────────────────────────────────────
+
+model MitreAttackTactic {
+  id          String @id @default(uuid()) @db.VarChar(36)
+  mitreId     String @unique @map("mitre_id") @db.VarChar(20) // TA0001, etc.
+  name        String @db.VarChar(100)
+  description String? @db.Text
+  url         String? @db.VarChar(300)
+
+  techniques MitreAttackTechnique[]
+
+  @@map("mitre_attack_tactics")
+}
+
+model MitreAttackTechnique {
+  id          String  @id @default(uuid()) @db.VarChar(36)
+  mitreId     String  @unique @map("mitre_id") @db.VarChar(20) // T1059, etc.
+  name        String  @db.VarChar(200)
+  description String? @db.Text
+  tacticId    String  @map("tactic_id") @db.VarChar(36)
+  url         String? @db.VarChar(300)
+  isSubtechnique Boolean @default(false) @map("is_subtechnique")
+  parentId    String? @map("parent_id") @db.VarChar(36)
+
+  tactic               MitreAttackTactic     @relation(fields: [tacticId], references: [id])
+  parent               MitreAttackTechnique? @relation("SubTechniques", fields: [parentId], references: [id])
+  subtechniques        MitreAttackTechnique[] @relation("SubTechniques")
+  incidentTechniques   IncidentTechnique[]
+  alertTechniques      AlertTechnique[]
+
+  @@map("mitre_attack_techniques")
+}
+
+model IncidentTechnique {
+  id          String @id @default(uuid()) @db.VarChar(36)
+  incidentId  String @map("incident_id") @db.VarChar(36)
+  techniqueId String @map("technique_id") @db.VarChar(36)
+
+  incident  Incident             @relation(fields: [incidentId], references: [id], onDelete: Cascade)
+  technique MitreAttackTechnique @relation(fields: [techniqueId], references: [id])
+
+  @@unique([incidentId, techniqueId])
+  @@map("incident_techniques")
+}
+
+model AlertTechnique {
+  id          String @id @default(uuid()) @db.VarChar(36)
+  alertId     String @map("alert_id") @db.VarChar(36)
+  techniqueId String @map("technique_id") @db.VarChar(36)
+
+  alert     Alert                @relation(fields: [alertId], references: [id], onDelete: Cascade)
+  technique MitreAttackTechnique @relation(fields: [techniqueId], references: [id])
+
+  @@unique([alertId, techniqueId])
+  @@map("alert_techniques")
+}
+
+// ─── Sigma & YARA Rules ──────────────────────────────────
+
+model SigmaRule {
+  id          String   @id @default(uuid()) @db.VarChar(36)
+  title       String   @db.VarChar(300)
+  description String?  @db.Text
+  status      String   @default("experimental") @db.VarChar(20) // stable, experimental, test, deprecated
+  level       String   @db.VarChar(20) // critical, high, medium, low, informational
+  author      String?  @db.VarChar(200)
+  references  Json?    @default("[]")
+  tags        Json?    @default("[]")
+  logsource   Json     // log source definition
+  detection   Json     // detection logic
+  rawYaml     String   @map("raw_yaml") @db.LongText
+  isActive    Boolean  @default(true) @map("is_active")
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  @@map("sigma_rules")
+}
+
+model YaraRule {
+  id          String   @id @default(uuid()) @db.VarChar(36)
+  name        String   @db.VarChar(200)
+  description String?  @db.Text
+  author      String?  @db.VarChar(200)
+  category    String?  @db.VarChar(50)
+  ruleContent String   @map("rule_content") @db.LongText
+  tags        Json?    @default("[]")
+  isActive    Boolean  @default(true) @map("is_active")
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  @@map("yara_rules")
+}
+
+// ═══════════════════════════════════════════════════════════
+// VULNERABILITY MANAGEMENT
+// ═══════════════════════════════════════════════════════════
+
+model Vulnerability {
+  id              String    @id @default(uuid()) @db.VarChar(36)
+  cveId           String?   @unique @map("cve_id") @db.VarChar(20)
+  title           String    @db.VarChar(500)
+  description     String?   @db.Text
+  severity        String    @db.VarChar(20)
+  cvssScore       Float?    @map("cvss_score")
+  cvssVector      String?   @map("cvss_vector") @db.VarChar(200)
+  exploitStatus   String    @default("none") @map("exploit_status") @db.VarChar(20) // none, poc, active, weaponized
+  patchStatus     String    @default("unpatched") @map("patch_status") @db.VarChar(20) // unpatched, patch_available, patched
+  patchUrl        String?   @map("patch_url") @db.VarChar(500)
+  affectedProduct String?   @map("affected_product") @db.VarChar(200)
+  affectedVersion String?   @map("affected_version") @db.VarChar(100)
+  recommendations String?   @db.Text
+  references      Json?     @default("[]")
+  publishedAt     DateTime? @map("published_at")
+  createdAt       DateTime  @default(now()) @map("created_at")
+  updatedAt       DateTime  @updatedAt @map("updated_at")
+
+  assetVulnerabilities AssetVulnerability[]
+
+  @@map("vulnerabilities")
+}
+
+model AssetVulnerability {
+  id              String   @id @default(uuid()) @db.VarChar(36)
+  assetId         String   @map("asset_id") @db.VarChar(36)
+  vulnerabilityId String   @map("vulnerability_id") @db.VarChar(36)
+  status          String   @default("open") @db.VarChar(20) // open, mitigated, patched, accepted
+  riskScore       Float?   @map("risk_score")
+  discoveredAt    DateTime @default(now()) @map("discovered_at")
+  mitigatedAt     DateTime? @map("mitigated_at")
+
+  asset         Asset         @relation(fields: [assetId], references: [id], onDelete: Cascade)
+  vulnerability Vulnerability @relation(fields: [vulnerabilityId], references: [id], onDelete: Cascade)
+
+  @@unique([assetId, vulnerabilityId])
+  @@map("asset_vulnerabilities")
+}
+
+// ═══════════════════════════════════════════════════════════
+// COMPLIANCE
+// ═══════════════════════════════════════════════════════════
+
+model ComplianceFramework {
+  id          String   @id @default(uuid()) @db.VarChar(36)
+  name        String   @unique @db.VarChar(100) // ISO 27001, SOC 2, PCI DSS, HIPAA, GDPR, NIST
+  description String?  @db.Text
+  version     String?  @db.VarChar(20)
+  isActive    Boolean  @default(true) @map("is_active")
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  controls ComplianceControl[]
+
+  @@map("compliance_frameworks")
+}
+
+model ComplianceControl {
+  id            String   @id @default(uuid()) @db.VarChar(36)
+  frameworkId   String   @map("framework_id") @db.VarChar(36)
+  controlId     String   @map("control_id") @db.VarChar(50) // e.g., A.5.1.1 for ISO 27001
+  title         String   @db.VarChar(300)
+  description   String?  @db.Text
+  category      String?  @db.VarChar(100)
+  priority      String   @default("medium") @db.VarChar(20)
+  createdAt     DateTime @default(now()) @map("created_at")
+  updatedAt     DateTime @updatedAt @map("updated_at")
+
+  framework   ComplianceFramework      @relation(fields: [frameworkId], references: [id])
+  assessments ComplianceAssessment[]
+
+  @@unique([frameworkId, controlId])
+  @@map("compliance_controls")
+}
+
+model ComplianceAssessment {
+  id          String    @id @default(uuid()) @db.VarChar(36)
+  controlId   String    @map("control_id") @db.VarChar(36)
+  status      String    @default("not_assessed") @db.VarChar(20) // compliant, non_compliant, partially_compliant, not_assessed, not_applicable
+  score       Float?    // 0-100
+  evidence    String?   @db.Text
+  notes       String?   @db.Text
+  assessedBy  String?   @map("assessed_by") @db.VarChar(36)
+  assessedAt  DateTime? @map("assessed_at")
+  nextReviewAt DateTime? @map("next_review_at")
+  createdAt   DateTime  @default(now()) @map("created_at")
+  updatedAt   DateTime  @updatedAt @map("updated_at")
+
+  control ComplianceControl @relation(fields: [controlId], references: [id])
+
+  @@map("compliance_assessments")
+}
+
+// ═══════════════════════════════════════════════════════════
+// NOTIFICATIONS
+// ═══════════════════════════════════════════════════════════
+
+model Notification {
+  id        String    @id @default(uuid()) @db.VarChar(36)
+  userId    String    @map("user_id") @db.VarChar(36)
+  type      String    @db.VarChar(30) // alert, incident, case, system, report
+  title     String    @db.VarChar(300)
+  message   String    @db.Text
+  channel   String    @default("in_app") @db.VarChar(20) // in_app, email, slack, teams, webhook
+  isRead    Boolean   @default(false) @map("is_read")
+  readAt    DateTime? @map("read_at")
+  link      String?   @db.VarChar(500)
+  metadata  Json?     @default("{}")
+  createdAt DateTime  @default(now()) @map("created_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, isRead])
+  @@index([userId, createdAt])
+  @@map("notifications")
+}
+
+// ═══════════════════════════════════════════════════════════
+// DASHBOARD
+// ═══════════════════════════════════════════════════════════
+
+model DashboardWidget {
+  id       String @id @default(uuid()) @db.VarChar(36)
+  userId   String @map("user_id") @db.VarChar(36)
+  type     String @db.VarChar(50) // security_score, threat_summary, alerts_by_severity, etc.
+  title    String @db.VarChar(200)
+  config   Json   @default("{}") // widget configuration (size, position, filters)
+  position Int    @default(0)
+  isVisible Boolean @default(true) @map("is_visible")
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("dashboard_widgets")
+}
+
+// ═══════════════════════════════════════════════════════════
+// REPORTS
+// ═══════════════════════════════════════════════════════════
+
+model ReportTemplate {
+  id          String   @id @default(uuid()) @db.VarChar(36)
+  name        String   @db.VarChar(200)
+  description String?  @db.VarChar(500)
+  type        String   @db.VarChar(50) // incident, compliance, threat, executive, custom
+  format      String   @default("pdf") @db.VarChar(10) // pdf, excel, csv
+  template    Json     // template definition
+  isSystem    Boolean  @default(false) @map("is_system")
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  scheduledReports ScheduledReport[]
+  generatedReports GeneratedReport[]
+
+  @@map("report_templates")
+}
+
+model ScheduledReport {
+  id           String   @id @default(uuid()) @db.VarChar(36)
+  templateId   String   @map("template_id") @db.VarChar(36)
+  name         String   @db.VarChar(200)
+  cronSchedule String   @map("cron_schedule") @db.VarChar(50)
+  recipients   Json     @default("[]") // email addresses
+  isActive     Boolean  @default(true) @map("is_active")
+  lastRunAt    DateTime? @map("last_run_at")
+  nextRunAt    DateTime? @map("next_run_at")
+  createdBy    String   @map("created_by") @db.VarChar(36)
+  createdAt    DateTime @default(now()) @map("created_at")
+  updatedAt    DateTime @updatedAt @map("updated_at")
+
+  template ReportTemplate @relation(fields: [templateId], references: [id])
+
+  @@map("scheduled_reports")
+}
+
+model GeneratedReport {
+  id          String   @id @default(uuid()) @db.VarChar(36)
+  templateId  String   @map("template_id") @db.VarChar(36)
+  name        String   @db.VarChar(200)
+  format      String   @db.VarChar(10)
+  filePath    String   @map("file_path") @db.VarChar(500)
+  fileSize    Int      @map("file_size")
+  generatedBy String   @map("generated_by") @db.VarChar(36)
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  template ReportTemplate @relation(fields: [templateId], references: [id])
+
+  @@map("generated_reports")
+}
+
+// ═══════════════════════════════════════════════════════════
+// AUDIT LOG
+// ═══════════════════════════════════════════════════════════
+
+model AuditLog {
+  id         String   @id @default(uuid()) @db.VarChar(36)
+  userId     String?  @map("user_id") @db.VarChar(36)
+  action     String   @db.VarChar(50) // create, read, update, delete, login, logout, etc.
+  resource   String   @db.VarChar(50) // user, alert, incident, case, asset, etc.
+  resourceId String?  @map("resource_id") @db.VarChar(36)
+  details    Json?    @default("{}")
+  ipAddress  String?  @map("ip_address") @db.VarChar(45)
+  userAgent  String?  @map("user_agent") @db.VarChar(500)
+  requestId  String?  @map("request_id") @db.VarChar(36)
+  createdAt  DateTime @default(now()) @map("created_at")
+
+  user User? @relation(fields: [userId], references: [id])
+
+  @@index([userId])
+  @@index([action])
+  @@index([resource])
+  @@index([createdAt])
+  @@map("audit_logs")
+}
+
+// ═══════════════════════════════════════════════════════════
+// THREAT HUNTING
+// ═══════════════════════════════════════════════════════════
+
+model HuntSession {
+  id          String    @id @default(uuid()) @db.VarChar(36)
+  name        String    @db.VarChar(200)
+  description String?   @db.Text
+  hypothesis  String?   @db.Text
+  status      String    @default("active") @db.VarChar(20) // active, completed, archived
+  huntType    String    @map("hunt_type") @db.VarChar(30) // ioc, sigma, yara, custom
+  query       String?   @db.Text
+  results     Json?     @default("{}")
+  findings    String?   @db.Text
+  createdBy   String    @map("created_by") @db.VarChar(36)
+  startedAt   DateTime  @default(now()) @map("started_at")
+  completedAt DateTime? @map("completed_at")
+  createdAt   DateTime  @default(now()) @map("created_at")
+  updatedAt   DateTime  @updatedAt @map("updated_at")
+
+  @@index([status])
+  @@map("hunt_sessions")
+}

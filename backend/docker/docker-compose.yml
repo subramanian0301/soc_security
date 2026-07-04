@@ -1,0 +1,152 @@
+version: '3.8'
+
+services:
+  # ─── MySQL Database ─────────────────────────────────────
+  mysql:
+    image: mysql:8.0
+    container_name: soc-mysql
+    restart: unless-stopped
+    environment:
+      MYSQL_ROOT_PASSWORD: root_password
+      MYSQL_DATABASE: soc_platform
+      MYSQL_USER: soc_user
+      MYSQL_PASSWORD: soc_password
+    ports:
+      - '3306:3306'
+    volumes:
+      - mysql_data:/var/lib/mysql
+      - ./mysql/init.sql:/docker-entrypoint-initdb.d/init.sql
+    command: >
+      --default-authentication-plugin=mysql_native_password
+      --character-set-server=utf8mb4
+      --collation-server=utf8mb4_unicode_ci
+      --max-connections=1000
+      --innodb-buffer-pool-size=256M
+    healthcheck:
+      test: ['CMD', 'mysqladmin', 'ping', '-h', 'localhost', '-u', 'root', '-proot_password']
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - soc-network
+
+  # ─── Redis ──────────────────────────────────────────────
+  redis:
+    image: redis:7-alpine
+    container_name: soc-redis
+    restart: unless-stopped
+    ports:
+      - '6379:6379'
+    volumes:
+      - redis_data:/data
+    command: redis-server --appendonly yes --maxmemory 256mb --maxmemory-policy allkeys-lru
+    healthcheck:
+      test: ['CMD', 'redis-cli', 'ping']
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - soc-network
+
+  # ─── RabbitMQ ───────────────────────────────────────────
+  rabbitmq:
+    image: rabbitmq:3-management-alpine
+    container_name: soc-rabbitmq
+    restart: unless-stopped
+    environment:
+      RABBITMQ_DEFAULT_USER: soc_user
+      RABBITMQ_DEFAULT_PASS: soc_password
+    ports:
+      - '5672:5672'
+      - '15672:15672'
+    volumes:
+      - rabbitmq_data:/var/lib/rabbitmq
+    healthcheck:
+      test: ['CMD', 'rabbitmq-diagnostics', 'check_port_connectivity']
+      interval: 15s
+      timeout: 10s
+      retries: 5
+    networks:
+      - soc-network
+
+  # ─── NestJS API Gateway ─────────────────────────────────
+  nestjs:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile.node
+    container_name: soc-nestjs
+    restart: unless-stopped
+    ports:
+      - '3000:3000'
+      - '3001:3001'
+    environment:
+      NODE_ENV: production
+      PORT: 3000
+      WS_PORT: 3001
+      DATABASE_URL: mysql://soc_user:soc_password@mysql:3306/soc_platform
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      REDIS_URL: redis://redis:6379
+      RABBITMQ_URL: amqp://soc_user:soc_password@rabbitmq:5672
+      FASTAPI_URL: http://fastapi:8000
+      JWT_SECRET: production-jwt-secret-change-me
+      JWT_REFRESH_SECRET: production-refresh-secret-change-me
+    depends_on:
+      mysql:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    networks:
+      - soc-network
+
+  # ─── FastAPI AI Service ─────────────────────────────────
+  fastapi:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile.fastapi
+    container_name: soc-fastapi
+    restart: unless-stopped
+    ports:
+      - '8000:8000'
+    environment:
+      DATABASE_URL: mysql+asyncmy://soc_user:soc_password@mysql:3306/soc_platform
+      REDIS_URL: redis://redis:6379
+      RABBITMQ_URL: amqp://soc_user:soc_password@rabbitmq:5672
+      API_KEY: production-fastapi-api-key-change-me
+      ENVIRONMENT: production
+    depends_on:
+      mysql:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    networks:
+      - soc-network
+
+  # ─── Nginx Reverse Proxy ───────────────────────────────
+  nginx:
+    image: nginx:alpine
+    container_name: soc-nginx
+    restart: unless-stopped
+    ports:
+      - '80:80'
+      - '443:443'
+    volumes:
+      - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+    depends_on:
+      - nestjs
+      - fastapi
+    networks:
+      - soc-network
+
+volumes:
+  mysql_data:
+  redis_data:
+  rabbitmq_data:
+
+networks:
+  soc-network:
+    driver: bridge
